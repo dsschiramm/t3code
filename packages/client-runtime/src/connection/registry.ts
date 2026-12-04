@@ -591,9 +591,8 @@ export const make = Effect.gen(function* () {
         const previous = (yield* SubscriptionRef.get(entries)).get(environmentId);
         let entry = registered;
         if (previous !== undefined) {
-          // Keep the saved label (a local rename) unless T3 Connect, which owns relay labels, sent it.
+          // Keep the saved label (a local rename) unless the registration brings its own.
           const route =
-            incoming.target._tag === "RelayConnectionTarget" ||
             options?.useRegistrationLabel === true
               ? incoming
               : { ...incoming, target: targetWithLabel(incoming.target, previous.target.label) };

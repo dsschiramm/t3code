@@ -321,7 +321,9 @@ export const upCommand = Command.make("up", {
         quietLogs: true,
       });
       return yield* setUp(flags).pipe(
-        Effect.provide(Layer.merge(CliService.layer(config), ServerConfig.layer(config))),
+        Effect.provide(
+          Layer.mergeAll(CliService.layer(config), ServerConfig.layer(config), ManagedPolicy.layer),
+        ),
       );
     }),
   ),

@@ -144,7 +144,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
               wsBaseUrl: input.wsBaseUrl,
               bearerToken: input.bearerToken,
               clientMetadata: presentation.metadata,
-              connectionMethod: input.connectionMethod,
             })
           : {
               socketUrl: yield* resolveRemoteWebSocketConnectionUrl({

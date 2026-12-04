@@ -2,7 +2,6 @@ import {
   AuthStandardClientScopes,
   EnvironmentId,
   type AuthEnvironmentScope,
-  type DpopFailureReason,
   ORCHESTRATION_PROTOCOL_VERSION,
 } from "@t3tools/contracts";
 import { assert, describe, expect, it } from "@effect/vitest";
@@ -58,7 +57,6 @@ function layerPairingHttp(
   options?: {
     readonly failDescriptor?: boolean;
     readonly failExchange?: boolean;
-    readonly failExchangeDpopReason?: DpopFailureReason;
     readonly protocolVersion?: number;
     readonly selfUpdate?: boolean;
     readonly grantScopes?: ReadonlyArray<AuthEnvironmentScope>;
@@ -105,9 +103,6 @@ function layerPairingHttp(
               _tag: "EnvironmentAuthInvalidError",
               code: "auth_invalid",
               reason: "invalid_credential",
-              ...(options.failExchangeDpopReason !== undefined
-                ? { dpopFailureReason: options.failExchangeDpopReason }
-                : {}),
               traceId: "trace-pairing-test",
             },
             { status: 401 },
@@ -131,11 +126,10 @@ function layerPairingHttp(
           ),
         );
       }
-      const dpop = new Headers(init.headers).has("dpop");
       const granted = Response.json({
-        access_token: dpop ? "dpop-token" : "bearer-token",
+        access_token: "bearer-token",
         issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
-        token_type: dpop ? "DPoP" : "Bearer",
+        token_type: "Bearer",
         expires_in: 3600,
         scope: sessionScopes.join(" "),
       });

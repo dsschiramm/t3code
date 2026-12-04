@@ -58,19 +58,7 @@ export class BearerConnectionCredential extends Schema.TaggedClass<BearerConnect
   },
 ) {}
 
-/** A token bound to this device's DPoP key, which the host renews while the device uses it. */
-export class DpopConnectionCredential extends Schema.TaggedClass<DpopConnectionCredential>()(
-  "DpopConnectionCredential",
-  {
-    accessToken: Schema.String,
-    expiresAtEpochMs: Schema.Number,
-  },
-) {}
-
-export const ConnectionCredential = Schema.Union([
-  BearerConnectionCredential,
-  DpopConnectionCredential,
-]);
+export const ConnectionCredential = Schema.Union([BearerConnectionCredential]);
 export type ConnectionCredential = typeof ConnectionCredential.Type;
 
 export class PrimaryConnectionRegistration extends Schema.TaggedClass<PrimaryConnectionRegistration>()(

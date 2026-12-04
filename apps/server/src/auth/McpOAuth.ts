@@ -429,13 +429,9 @@ const make = Effect.gen(function* () {
         // Approving manages access, and a session may only hand out scopes it holds.
         session.scopes.includes(AuthAccessWriteScope) &&
         session.scopes.includes(AuthOrchestrationReadScope)
-          ? // The hosted app may get a fresh credential per call, all bound to one browser key.
-            csrfToken(
-              session.proofKeyThumbprint === undefined
-                ? session.sessionId
-                : `dpop:${session.proofKeyThumbprint}`,
-              authorization,
-            ).pipe(Effect.map((token) => ({ csrfToken: token, scopes: session.scopes })))
+          ? csrfToken(session.sessionId, authorization).pipe(
+              Effect.map((token) => ({ csrfToken: token, scopes: session.scopes })),
+            )
           : Effect.undefined,
       ),
       Effect.orElseSucceed(() => undefined),

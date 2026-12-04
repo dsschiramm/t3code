@@ -465,7 +465,7 @@ export default defineConfig(({ command, mode }) => {
                 prefix,
                 {
                   target: devProxyTarget,
-                  // Keep the client's Host: OAuth metadata, cookie Origin checks and DPoP proofs
+                  // Keep the client's Host: OAuth metadata, and cookie Origin checks
                   // all compare against the URL the client used.
                   changeOrigin: false,
                   ...(prefix === "/ws" || prefix === "/api" ? { ws: true } : {}),

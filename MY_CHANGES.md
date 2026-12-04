@@ -1,6 +1,6 @@
 # My version of t3code (fork)
 
-A record of changes that I want to preserve across every merge. **I do not want** telemetry, Tailscale support, GitHub workflows, mobile features, T3 Connect, or agent feedback.
+A record of changes that I want to preserve across every merge. **I do not want** telemetry, Tailscale support, GitHub workflows, mobile features, T3 Connect, Clerk, DPoP, or agent feedback.
 
 ## Commits
 
@@ -18,12 +18,16 @@ A record of changes that I want to preserve across every merge. **I do not want*
 - Conflicts in removed files (modify/delete): keep them removed.
 - `pnpm-lock.yaml`: exclude the `packages/tailscale` importer.
 - Some classes or methods are part of the module we want to remove, but may be preserved if they are used by the features we wish to retain.
+- DPoP: keep removed `apps/server/src/auth/dpop*.ts`, `apps/server/src/auth/replayMarkers*.ts` and `packages/shared/src/dpop*.ts`, plus the proof, token renewal and socket handoff code in server, contracts and client runtime.
+- DPoP leftovers to preserve: `jkt: Schema.optionalKey(Schema.Never)` in `SessionStore.ts` and `proof_key_thumbprint IS NULL` in `AuthPairingLinks.ts` (key-bound tokens and codes must stay rejected), the `dpop-access-token` literal, database columns and migrations (existing data), and `dpop` redaction in logs.
+- Without Tailscale, `DirectEndpoints` has only `resolve`. Replace calls to `resolveAvailable` from `main`.
+- Client connection params carry no owner or telemetry values (`readClientOwnerParams` is removed).
 
 ## How to merge the main branch
 
 1. `node scripts/merge-main.mjs` runs `git merge --no-commit main`, removes everything that the `dev` branch keeps removed (defined in the `REMOVED` list within the script), preserves the `dev` branch's `pnpm-lock.yaml`, and outputs a list of the remaining files.
 2. Manually resolve the listed files, following the "What to keep removed" guidelines and the standards below.
-3. Run `pnpm install --no-frozen-lockfile --ignore-scripts`, then `git add -A`.
+3. Run `pnpm install --no-frozen-lockfile --ignore-scripts`, run `vp run typecheck` and fix every error (the build does not check types, so a call to removed code only fails at runtime), then `git add -A`.
 4. Run `git commit`. The hook will execute `vp lint` and `knip` on the staged files; any new failures are almost always due to imports or exports that were only used by the code that has been removed.
 5. Log the merge in the "Main branch merge history."
 

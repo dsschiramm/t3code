@@ -195,8 +195,6 @@ const ROUTE_STYLES: Record<
 
 function routeKindLabel(kind: ConnectionRouteKind, gt: GT): string {
   switch (kind) {
-    case "relay":
-      return "T3 Connect";
     case "loopback":
       return gt`This device`;
     case "lan":
@@ -302,7 +300,6 @@ function useFleetGraph() {
   const graph = buildFleetGraph({
     clientLabel: isElectron ? gt`This device` : gt`This browser`,
     environments: inputs,
-    connectMachines: [],
     now: DateTime.makeUnsafe(nowMinute),
   });
   return { graph, environments };

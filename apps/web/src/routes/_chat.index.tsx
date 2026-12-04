@@ -131,12 +131,8 @@ function HostedStaticOnboardingState() {
   const gt = useGT();
   const localEnvironmentOff = isLocalEnvironmentDisabled();
   const description = localEnvironmentOff
-    ? gt(
-        "The local environment is turned off. Connect a remote environment, or turn the local environment back on in Connections.",
-      )
-    : gt(
-        "Open Connections and add that machine using its pairing link. This app must be able to reach it.",
-      );
+    ? gt`The local environment is turned off. Connect a remote environment, or turn the local environment back on in Connections.`
+    : gt`Open Connections and add that machine using its pairing link. This app must be able to reach it.`;
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">

@@ -24,6 +24,7 @@ export type ServerAuthBootstrapMethod = typeof ServerAuthBootstrapMethod.Type;
 export const ServerAuthSessionMethod = Schema.Literals([
   "browser-session-cookie",
   "bearer-access-token",
+  /** Only on rows written before DPoP was removed; never issued or accepted. */
   "dpop-access-token",
 ]);
 export type ServerAuthSessionMethod = typeof ServerAuthSessionMethod.Type;
@@ -231,8 +232,7 @@ export type AuthClientPresentationMetadata = typeof AuthClientPresentationMetada
 export const AuthTokenExchangeRequest = Schema.Struct({
   grant_type: Schema.Literal(AuthTokenExchangeGrantType),
   subject_token: TrimmedNonEmptyString,
-  /** An access token renews its own session, with a DPoP proof from the key it is bound to. */
-  subject_token_type: Schema.Literals([AuthEnvironmentBootstrapTokenType, AuthAccessTokenType]),
+  subject_token_type: Schema.Literal(AuthEnvironmentBootstrapTokenType),
   requested_token_type: Schema.Literal(AuthAccessTokenType),
   scope: Schema.optionalKey(TrimmedNonEmptyString),
   client_label: Schema.optionalKey(TrimmedNonEmptyString),
@@ -244,7 +244,7 @@ export type AuthTokenExchangeRequest = typeof AuthTokenExchangeRequest.Type;
 export const AuthAccessTokenResult = Schema.Struct({
   access_token: TrimmedNonEmptyString,
   issued_token_type: Schema.Literal(AuthAccessTokenType),
-  token_type: Schema.Literals(["Bearer", "DPoP"]),
+  token_type: Schema.Literal("Bearer"),
   expires_in: Schema.Number,
   scope: TrimmedNonEmptyString,
 });
@@ -258,8 +258,7 @@ export type AuthWebSocketTicketResult = typeof AuthWebSocketTicketResult.Type;
 
 /**
  * Media routes share a ticket across requests; RPC uses a separate ticket.
- * Use a path segment so the DPoP mint proof covers it; `htu` excludes query parameters,
- * which could be stripped to change the ticket's use.
+ * The use is a path segment, so stripping query parameters cannot change it.
  * Older clients mint at the bare path and receive tickets valid for either use.
  */
 export const AuthWebSocketTicketUse = Schema.Literals(["rpc", "media"]);

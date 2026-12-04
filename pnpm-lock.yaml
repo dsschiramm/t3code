@@ -195,9 +195,6 @@ catalogs:
     '@effect/openapi-generator':
       specifier: 4.2.0
       version: 4.2.0
-    '@noble/curves':
-      specifier: 1.9.1
-      version: 1.9.1
     '@noble/hashes':
       specifier: 1.8.0
       version: 1.8.0
@@ -1675,9 +1672,6 @@ importers:
 
   packages/shared:
     dependencies:
-      '@noble/curves':
-        specifier: 'catalog:'
-        version: 1.9.1
       '@noble/hashes':
         specifier: 'catalog:'
         version: 1.8.0
@@ -4247,10 +4241,6 @@ packages:
   '@noble/ciphers@2.4.0':
     resolution: {integrity: sha512-AnjFn0Jv92laAkvMrghlFZq4qQCIN/4DxFV/eooqtC2YTjB7kBeLMS2T9KJX4Dn+ZVXLOwK0lSgqDtx9gvxtiw==}
     engines: {node: '>= 20.19.0'}
-
-  '@noble/curves@1.9.1':
-    resolution: {integrity: sha512-k11yZxZg+t+gWvBbIswW0yoJlu8cHOC7dhunwOzoWH/mXGBiYyR4YY6hAEK/3EUs4UpB8la1RfdRpeGsFHkWsA==}
-    engines: {node: ^14.21.3 || >=16}
 
   '@noble/hashes@1.4.0':
     resolution: {integrity: sha512-V1JJ1WTRUqHHrOSh597hURcMqVKVGL/ea3kv0gSnEdsEZ0/+VyPghM1lMNGc00z7CIQorSvbKpuJkxvuHbvdbg==}
@@ -14456,10 +14446,6 @@ snapshots:
       hono: 4.11.4
 
   '@noble/ciphers@2.4.0': {}
-
-  '@noble/curves@1.9.1':
-    dependencies:
-      '@noble/hashes': 1.8.0
 
   '@noble/hashes@1.4.0': {}
 

@@ -141,12 +141,6 @@ export type PreparedHttpAuthorization = {
   readonly token: string;
 };
 
-export interface DirectDpopConnection {
-  /** The credential store key. */
-  readonly connectionId: string;
-  readonly httpBaseUrl: string;
-}
-
 export interface PreparedConnection {
   readonly environmentId: EnvironmentId;
   readonly label: string;

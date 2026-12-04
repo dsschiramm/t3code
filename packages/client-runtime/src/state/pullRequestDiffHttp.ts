@@ -86,11 +86,13 @@ export const layer: Layer.Layer<PullRequestDiffLoader, never, HttpClient.HttpCli
   Effect.gen(function* () {
     const httpClient = yield* HttpClient.HttpClient;
     return PullRequestDiffLoader.of({
-      load: (prepared, input) =>
-        fetchEnvironmentPullRequestDiff({
-          prepared,
-          diff: input,
-        }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient)),
+      // The HTTP fetch owns the load span.
+      load: Effect.fnUntraced(
+        function* (prepared, input) {
+          return yield* fetchEnvironmentPullRequestDiff({ prepared, diff: input });
+        },
+        Effect.provideService(HttpClient.HttpClient, httpClient),
+      ),
     });
   }),
 );

@@ -1654,5 +1654,5 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 );
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents).pipe(),
+  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents),
 );
