@@ -1,6 +1,8 @@
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import type * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Digest from "effect/crypto/Digest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Socket from "effect/socket/Socket";
 
 import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
@@ -8,13 +10,13 @@ import * as PrimaryEnvironmentHttpClient from "../environments/primary/httpClien
 import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer";
 
 import * as ClientTracer from "../observability/clientTracer";
-import { browserCryptoLayer } from "./browserCrypto";
 
 const layerHttpClient = layerRemoteHttpClient((input, init) => globalThis.fetch(input, init));
+const layerCrypto = Layer.mergeAll(SecureRandom.layerWebCrypto, Digest.layerWebCrypto);
 
 type RuntimeLayerSource =
   | typeof layerHttpClient
-  | typeof browserCryptoLayer
+  | typeof layerCrypto
   | typeof Socket.layerWebSocketConstructorGlobal
   | typeof ClientTracer.layer;
 
@@ -41,7 +43,7 @@ export function __setPrimaryHttpRunnerForTests(runner?: PrimaryHttpEffectRunner)
 
 const layerRuntime = Layer.mergeAll(
   layerHttpClient,
-  browserCryptoLayer,
+  layerCrypto,
   Socket.layerWebSocketConstructorGlobal,
   ClientTracer.layer,
 );
