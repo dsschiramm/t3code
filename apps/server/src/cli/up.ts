@@ -49,7 +49,7 @@ const readSetup = Effect.fn("cli.up.read_setup")(function* () {
  * What `t3 up` does about local network access. With no flag it asks, starting
  * from the current setting; a flag means it asks nothing.
  */
-export const planLan = (setup: { readonly lan: boolean }, flag: Option.Option<boolean>) => ({
+const planLan = (setup: { readonly lan: boolean }, flag: Option.Option<boolean>) => ({
   lan: Option.getOrElse(flag, () => setup.lan),
   ask: Option.isNone(flag),
 });

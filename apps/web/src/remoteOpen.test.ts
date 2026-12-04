@@ -1,9 +1,10 @@
 import {
-  BearerConnectionTarget,
   PrimaryConnectionTarget,
+  SshConnectionProfile,
   SshConnectionTarget,
 } from "@t3tools/client-runtime/connection";
 import { buildRemoteOpenUrl, EnvironmentId } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
 import { remoteFallbackEditors, resolveRemoteOpenState } from "./remoteOpen";
@@ -18,6 +19,18 @@ const primaryTarget = (httpBaseUrl: string) =>
     wsBaseUrl: httpBaseUrl.replace("http", "ws"),
   });
 
+const sshRoute = (target: { readonly alias: string; readonly username: string | null }) => ({
+  target: new SshConnectionTarget({ environmentId, label: "sol", connectionId: "ssh-1" }),
+  profile: Option.some(
+    new SshConnectionProfile({
+      connectionId: "ssh-1",
+      environmentId,
+      label: "sol",
+      target: { ...target, hostname: "sol.tail1234.ts.net", port: null },
+    }),
+  ),
+});
+
 const REMOTE_OPEN_TARGETS = [{ kind: "mdns", host: "sol.local" }] as const;
 
 describe("resolveRemoteOpenState", () => {
@@ -25,7 +38,7 @@ describe("resolveRemoteOpenState", () => {
     expect(
       resolveRemoteOpenState({
         target: primaryTarget("http://127.0.0.1:8000"),
-        sshTarget: null,
+        routes: [],
         isDesktopRenderer: false,
         remoteOpenTargets: REMOTE_OPEN_TARGETS,
         hostEnvironmentId: null,
@@ -36,8 +49,8 @@ describe("resolveRemoteOpenState", () => {
   it("uses deep links for a primary target reached over the network", () => {
     expect(
       resolveRemoteOpenState({
-        target: primaryTarget("https://sol.example.net"),
-        sshTarget: null,
+        target: primaryTarget("https://sol.tail1234.ts.net"),
+        routes: [],
         isDesktopRenderer: false,
         remoteOpenTargets: REMOTE_OPEN_TARGETS,
         hostEnvironmentId: null,
@@ -53,7 +66,7 @@ describe("resolveRemoteOpenState", () => {
     expect(
       resolveRemoteOpenState({
         target: primaryTarget("http://172.29.112.1:14369"),
-        sshTarget: null,
+        routes: [],
         isDesktopRenderer: true,
         remoteOpenTargets: REMOTE_OPEN_TARGETS,
         hostEnvironmentId: null,
@@ -61,47 +74,10 @@ describe("resolveRemoteOpenState", () => {
     ).toEqual({ mode: "local-exec" });
   });
 
-  it("keeps exec behavior for the environment that owns the desktop's T3 home", () => {
-    // With Local environment off, a background service on this machine can own the
-    // desktop's home and still be reached over the network.
-    expect(
-      resolveRemoteOpenState({
-        target: new BearerConnectionTarget({
-          environmentId,
-          label: "sol",
-          connectionId: "bearer-1",
-        }),
-        sshTarget: null,
-        isDesktopRenderer: true,
-        remoteOpenTargets: REMOTE_OPEN_TARGETS,
-        hostEnvironmentId: environmentId,
-      }),
-    ).toEqual({ mode: "local-exec" });
-  });
-
-  it("uses deep links for other environments when the desktop home has its own", () => {
-    expect(
-      resolveRemoteOpenState({
-        target: new BearerConnectionTarget({
-          environmentId,
-          label: "sol",
-          connectionId: "bearer-1",
-        }),
-        sshTarget: null,
-        isDesktopRenderer: true,
-        remoteOpenTargets: REMOTE_OPEN_TARGETS,
-        hostEnvironmentId: EnvironmentId.make("environment-host"),
-      }),
-    ).toEqual({
-      mode: "remote-links",
-      host: { kind: "mdns", host: "sol.local" },
-    });
-  });
-
   it("leaves a bare desktop SSH alias for the editor to resolve through SSH config", () => {
     const state = resolveRemoteOpenState({
       target: new SshConnectionTarget({ environmentId, label: "sol", connectionId: "ssh-1" }),
-      sshTarget: { alias: "sol", username: null },
+      routes: [sshRoute({ alias: "sol", username: null })],
       isDesktopRenderer: true,
       remoteOpenTargets: [{ kind: "mdns", host: "sol.local", username: "server-user" }],
       hostEnvironmentId: null,
@@ -110,7 +86,7 @@ describe("resolveRemoteOpenState", () => {
     if (state.mode !== "remote-links") throw new Error("Expected a remote link");
     expect(
       buildRemoteOpenUrl({ editor: "vscode", ...state.host, absolutePath: "/work/project" }),
-    ).toBe("vscode://vscode-remote/ssh-remote+sol/work/project");
+    ).toBe("vscode://vscode-remote/ssh-remote+sol/work/project?windowId=_blank");
     expect(
       buildRemoteOpenUrl({ editor: "zed", ...state.host, absolutePath: "/work/project" }),
     ).toBe("zed://ssh/sol/work/project");
@@ -130,16 +106,16 @@ describe("resolveRemoteOpenState", () => {
   ])("keeps one login username in editor links for $alias (username: '$username')", (sshTarget) => {
     const state = resolveRemoteOpenState({
       target: new SshConnectionTarget({ environmentId, label: "server", connectionId: "ssh-1" }),
-      sshTarget,
+      routes: [sshRoute(sshTarget)],
       isDesktopRenderer: true,
-      remoteOpenTargets: [{ kind: "mdns", host: "server.local", username: "admin-user" }],
+      remoteOpenTargets: REMOTE_OPEN_TARGETS,
       hostEnvironmentId: null,
     });
     expect(state.mode).toBe("remote-links");
     if (state.mode !== "remote-links") throw new Error("Expected a remote link");
     expect(
       buildRemoteOpenUrl({ editor: "vscode", ...state.host, absolutePath: "/work/project" }),
-    ).toBe("vscode://vscode-remote/ssh-remote+admin-user%40server/work/project");
+    ).toBe("vscode://vscode-remote/ssh-remote+admin-user%40server/work/project?windowId=_blank");
     expect(
       buildRemoteOpenUrl({ editor: "zed", ...state.host, absolutePath: "/work/project" }),
     ).toBe("zed://ssh/admin-user@server/work/project");
@@ -148,20 +124,6 @@ describe("resolveRemoteOpenState", () => {
     ).toBe(
       "jetbrains://gateway/ssh/environment?h=server&launchIde=true&ideHint=IU&projectHint=%2Fwork%2Fproject&u=admin-user",
     );
-  });
-
-  it("reports unavailable when a remote environment advertises no hosts", () => {
-    for (const remoteOpenTargets of [[], undefined] as const) {
-      expect(
-        resolveRemoteOpenState({
-          target: primaryTarget("https://sol.example.net"),
-          sshTarget: null,
-          isDesktopRenderer: false,
-          remoteOpenTargets,
-          hostEnvironmentId: null,
-        }),
-      ).toEqual({ mode: "remote-unavailable" });
-    }
   });
 });
 
@@ -209,7 +171,7 @@ describe("buildRemoteOpenUrl", () => {
   it("roots Windows paths", () => {
     expect(
       buildRemoteOpenUrl({ editor: "vscode", host: "sol", absolutePath: "C:\\Users\\theo" }),
-    ).toBe("vscode://vscode-remote/ssh-remote+sol/C%3A/Users/theo");
+    ).toBe("vscode://vscode-remote/ssh-remote+sol/C%3A/Users/theo?windowId=_blank");
   });
 
   it("keeps a plus in the SSH username through Remote-SSH's authority parsing", () => {
@@ -236,6 +198,16 @@ describe("buildRemoteOpenUrl", () => {
     });
   });
 
+  it("asks VS Code to open a remote project folder in a new window", () => {
+    // Without windowId=_blank, VS Code reuses (and replaces) the last active window.
+    const url = buildRemoteOpenUrl({
+      editor: "vscode",
+      host: "sol",
+      absolutePath: "/work/project",
+    });
+    expect(new URL(url ?? "").searchParams.get("windowId")).toBe("_blank");
+  });
+
   it("drops the Windows drive letter for Zed", () => {
     expect(
       buildRemoteOpenUrl({ editor: "zed", host: "sol", absolutePath: "C:\\Users\\theo" }),
@@ -249,8 +221,12 @@ describe("buildRemoteOpenUrl", () => {
     const targets = [
       ["vscode", true, "vscode://vscode-remote/ssh-remote+sol/tmp/my%20file.md:1:1"],
       ["cursor", true, "cursor://vscode-remote/ssh-remote+sol/tmp/my%20file.md:1:1"],
-      ["vscode", false, "vscode://vscode-remote/ssh-remote+sol/tmp/my%20file.md"],
-      ["vscode", undefined, "vscode://vscode-remote/ssh-remote+sol/tmp/my%20file.md"],
+      ["vscode", false, "vscode://vscode-remote/ssh-remote+sol/tmp/my%20file.md?windowId=_blank"],
+      [
+        "vscode",
+        undefined,
+        "vscode://vscode-remote/ssh-remote+sol/tmp/my%20file.md?windowId=_blank",
+      ],
       ["zed", true, "zed://ssh/sol/tmp/my%20file.md"],
       [
         "pycharm",

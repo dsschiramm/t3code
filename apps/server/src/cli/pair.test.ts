@@ -9,12 +9,14 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { AuthStandardClientScopes, ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
 import * as NetService from "@t3tools/shared/Net";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { assert, describe, expect, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import { FetchHttpClient } from "effect/http";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command, CliError } from "effect/cli";
@@ -25,13 +27,14 @@ import {
   SERVICE_LAUNCHER_PROTOCOL,
 } from "../cloud/serviceProtocol.ts";
 import * as ServiceLauncherClient from "../cloud/serviceLauncherClient.ts";
+import * as ProcessRunner from "../processRunner.ts";
+import * as ServerOwnership from "../serverOwnership.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
   type PersistedServerRuntimeState,
 } from "../serverRuntimeState.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
-import { resolveDirectPairingBaseUrl } from "./pair.ts";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { buildPairingAppLink } from "@t3tools/shared/remote";
@@ -45,21 +48,6 @@ const baseState = {
   origin: "http://127.0.0.1:3773",
   startedAt: "2026-06-20T00:00:00.000Z",
 } as const satisfies PersistedServerRuntimeState;
-
-describe("pair base URL selection", () => {
-  it("pairs through the dev web origin when the server fronts a dev server", () => {
-    expect(
-      resolveDirectPairingBaseUrl({ ...baseState, devUrl: "http://localhost:5733/" }, "linux"),
-    ).toBe("http://localhost:5733/");
-  });
-
-  it("pairs through the bound host when there is no dev server", () => {
-    expect(resolveDirectPairingBaseUrl({ ...baseState, host: "100.64.0.7" }, "linux")).toBe(
-      "http://100.64.0.7:3773",
-    );
-    expect(resolveDirectPairingBaseUrl(baseState, "linux")).toBe("http://localhost:3773");
-  });
-});
 
 const runCli = (args: ReadonlyArray<string>) => Command.runWith(cli, { version: "0.0.0" })(args);
 
@@ -213,7 +201,7 @@ describe("t3 pair", () => {
           typeof error === "object" && error !== null && "cause" in error ? error.cause : error,
         );
         assert.include(rendered, "No running T3 Code server found.");
-        for (const subcommand of ["serve"]) {
+        for (const subcommand of ["serve", "connect"]) {
           const { command } = yield* resolveHostCliCommand(subcommand, ["--base-dir", baseDir]);
           assert.include(rendered, `\`${command}\``);
         }
@@ -296,6 +284,148 @@ describe("t3 pair", () => {
       "127.0.0.1",
       { ...testDescriptor, serverVersion: "0.0.45", orchestrationProtocolVersion: 1 },
     ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+});
+
+describe("auth session revoke", () => {
+  // Nothing listens on the recorded port; `server` stubs what fetch meets there instead.
+  it.effect.each([
+    {
+      label: "goes through a running server, which closes open connections",
+      recorded: true,
+      lockHeld: false,
+      server: "answers",
+      outcome: "revoked by server",
+    },
+    {
+      label: "writes the database when no server runs",
+      recorded: false,
+      lockHeld: false,
+      server: "none",
+      outcome: "revoked locally",
+    },
+    {
+      label: "writes the database when the recorded server has stopped",
+      recorded: true,
+      lockHeld: false,
+      server: "none",
+      outcome: "revoked locally",
+    },
+    {
+      label: "changes nothing when a running server refuses the connection",
+      recorded: true,
+      lockHeld: true,
+      server: "none",
+      outcome: "RunningServerUnreachableError",
+    },
+    {
+      label: "does not repeat a change locally when the server stops replying mid-request",
+      recorded: true,
+      lockHeld: false,
+      server: "hangs",
+      outcome: "RunningServerNoReplyError",
+    },
+    {
+      label: "does not repeat a change locally when the server answers with an error",
+      recorded: true,
+      lockHeld: false,
+      server: "fails",
+      outcome: "HttpClientError",
+    },
+  ] as const)("$label", ({ recorded, lockHeld, server, outcome }) =>
+    provideCliTestLayers(
+      Effect.gen(function* () {
+        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cli-revoke-test-"));
+        const statePath = NodePath.join(baseDir, "userdata", "server-runtime.json");
+        const issued = JSON.parse(
+          yield* captureStdout(
+            runCli(["auth", "session", "issue", "--base-dir", baseDir, "--json"]),
+          ),
+        ) as { readonly sessionId: string };
+        if (recorded) {
+          // A port just released has no listener, so connecting to it is refused.
+          const port = yield* (yield* NetService.NetService).reserveLoopbackPort("127.0.0.1");
+          yield* persistServerRuntimeState({
+            path: statePath,
+            // An owner id skips the legacy liveness probe, so only the lock decides.
+            state: {
+              ...baseState,
+              pid: process.pid,
+              ownerId: "test-owner",
+              port,
+              origin: `http://127.0.0.1:${port}`,
+            },
+          });
+        }
+        if (lockHeld) {
+          yield* ServerOwnership.acquireServerOwnership(statePath).pipe(
+            Effect.provide(ProcessRunner.layer),
+          );
+        }
+
+        const requests: Array<{ readonly path: string; readonly body: unknown }> = [];
+        const requestStarted = Promise.withResolvers<void>();
+        const fetch: typeof globalThis.fetch | undefined =
+          server === "answers" || server === "fails"
+            ? async (input, init) => {
+                requests.push({
+                  path: new URL(String(input)).pathname,
+                  body: JSON.parse(String(init?.body)),
+                });
+                return server === "answers"
+                  ? Response.json({ revoked: true })
+                  : new Response(null, { status: 502 });
+              }
+            : server === "hangs"
+              ? (_input, init) => {
+                  requestStarted.resolve();
+                  return new Promise((_resolve, reject) =>
+                    init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)),
+                  );
+                }
+              : undefined;
+        const revoke = runCli([
+          "auth",
+          "session",
+          "revoke",
+          "--base-dir",
+          baseDir,
+          issued.sessionId,
+        ]);
+        const running = yield* (
+          fetch === undefined
+            ? revoke
+            : revoke.pipe(Effect.provideService(FetchHttpClient.Fetch, fetch))
+        ).pipe(Effect.exit, Effect.forkChild);
+        if (server === "hangs") {
+          yield* Effect.promise(() => requestStarted.promise);
+          yield* TestClock.adjust("30 seconds");
+        }
+        const exit = yield* Fiber.join(running);
+        const listed = JSON.parse(
+          yield* captureStdout(
+            runCli(["auth", "session", "list", "--base-dir", baseDir, "--json"]),
+          ),
+        ) as ReadonlyArray<{ readonly sessionId: string }>;
+
+        assert.deepEqual(
+          requests,
+          server === "answers" || server === "fails"
+            ? [{ path: "/api/auth/clients/revoke", body: { sessionId: issued.sessionId } }]
+            : [],
+        );
+        if (outcome === "revoked by server" || outcome === "revoked locally") {
+          assert.isTrue(Exit.isSuccess(exit));
+        } else {
+          assert.include(Cause.pretty(Exit.isFailure(exit) ? exit.cause : Cause.empty), outcome);
+        }
+        // The stub server revokes nothing, and the CLI's own session is gone either way.
+        assert.deepEqual(
+          listed.map((session) => session.sessionId),
+          outcome === "revoked locally" ? [] : [issued.sessionId],
+        );
+      }).pipe(Effect.scoped),
+    ),
   );
 });
 

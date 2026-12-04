@@ -31,13 +31,8 @@ squashfs-root/
 dist-electron/
 .electron-runtime/
 .showcase/
-apps/mobile/.showcase/
-apps/mobile/.generated/
-apps/mobile/.android-cache/
 /.generated/
 artifacts/app-store/screenshots/
-artifacts/mobile-e2e/
-artifacts/mobile-behavior/
 scripts/.e2e/
 native/**/target/
 node_modules/
@@ -53,3 +48,6 @@ node_modules/
 
 # Vendored reference repos: not tracked in this fork (sync with `vpr sync:repos`).
 .repos/
+
+# Local build output left from the removed mobile app
+apps/mobile/

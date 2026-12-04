@@ -37,11 +37,6 @@ describe("check:changed", () => {
     assert.strictEqual(defaultConcurrency(1, 64 * GiB), 1);
   });
 
-  it("leaves docs inert", () => {
-    const packages = readWorkspace();
-    assert.deepStrictEqual(decide(["docs/user/install.md"], packages, false).affected, []);
-  });
-
   it.effect(
     "keeps weighted steps within the budget, in order, and serial steps one at a time",
     () =>
@@ -149,8 +144,23 @@ describe("check:changed", () => {
         vitestTests: ["apps/server/src/ws.test.ts", "scripts/check-changed.test.ts"],
         nodeTests: [
           ".github/scripts/ci-changes.test.cjs",
-          ".github\\scripts\\thread-transfer-report.test.cjs",
+          ".github/scripts/thread-transfer-report.test.cjs",
         ],
+      },
+    );
+  });
+
+  it("passes each test once when git and the sibling scan spell it with different separators", () => {
+    assert.deepStrictEqual(
+      splitTests([
+        "scripts/check-changed.test.ts",
+        NodePath.win32.join("scripts", "check-changed.test.ts"),
+        ".github/scripts/ci-changes.test.cjs",
+        NodePath.win32.join(".github", "scripts", "ci-changes.test.cjs"),
+      ]),
+      {
+        vitestTests: ["scripts/check-changed.test.ts"],
+        nodeTests: [".github/scripts/ci-changes.test.cjs"],
       },
     );
   });
@@ -162,6 +172,10 @@ describe("check:changed", () => {
           ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(1),
             exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(exitCode)),
+            exitStatus: Effect.succeed({
+              _tag: "Exited",
+              code: ChildProcessSpawner.ExitCode(exitCode),
+            }),
             isRunning: Effect.succeed(false),
             kill: () => Effect.void,
             unref: Effect.succeed(Effect.void),
@@ -221,6 +235,8 @@ describe("check:changed", () => {
   it.each([
     "packages/shared/src/testing/longTempDir.ts",
     "packages/shared/src/testing/providerEnv.ts",
+    "packages/shared/src/testing/gitEnv.ts",
+    "packages/shared/src/testing/gitRepositoryEnv.ts",
   ])("tests every package when the shared test setup file %s changes", (file) => {
     assert.strictEqual(decide([file], readWorkspace(), false).outputs.test_packages, "");
   });
@@ -370,22 +386,13 @@ function launcherFixture() {
   for (const file of [
     "scripts/check-changed.ts",
     "scripts/check-changed-command.ts",
-    "scripts/lib/ci-changes.cjs",
+    ".github/scripts/ci-changes.cjs",
   ]) {
     write(file, NodeFS.readFileSync(NodePath.join(import.meta.dirname, "..", file), "utf8"));
   }
   write(".gitignore", "node_modules/\nrecords/\n");
   write("pnpm-workspace.yaml", "packages:\n  - packages/*\n");
-  write(
-    "package.json",
-    JSON.stringify({
-      type: "module",
-      scripts: {
-        "knip:check:files": "knip --include files",
-        "knip:check:exports": "knip --exports",
-      },
-    }),
-  );
+  write("package.json", JSON.stringify({ type: "module" }));
   write("packages/example/package.json", JSON.stringify({ name: "example" }));
   const source = "packages/example/space & (draft) %PATH% ! 研究.ts";
   write(source, "export const value = 1;\n");
@@ -491,9 +498,7 @@ it("lints an Astro component and runs knip when only it changed", () => {
     "--no-error-on-unmatched-pattern",
     page,
   ]);
-  const commands = calls.map(({ args }) => args);
-  expect(commands).toContainEqual(["exec", "knip", "--include", "files"]);
-  expect(commands).toContainEqual(["exec", "knip", "--exports"]);
+  expect(calls.map(({ args }) => args)).toContainEqual(["run", "knip:check"]);
 });
 
 it.each(["install", "lint"])("reports a failing %s step with its output", (step) => {

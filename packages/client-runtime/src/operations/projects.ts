@@ -1,17 +1,24 @@
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import type {
-  CommandId,
   EnvironmentId,
-  ProjectMutation,
-  ProjectId,
   ServerConfig,
   ServerSettings,
   SourceControlDiscoveryResult,
   SourceControlRepositoryInfo,
 } from "@t3tools/contracts";
 import { SourceControlProviderKind } from "@t3tools/contracts";
-import { cloneUrlRepositoryPath } from "@t3tools/shared/cloneUrl";
-import { isExplicitRelativePath, isHostPath, newProjectFolderName } from "@t3tools/shared/path";
+import {
+  cloneUrlProtocol,
+  cloneUrlRepositoryPath,
+  isScpLikeCloneUrl,
+  withoutScpQuery,
+} from "@t3tools/shared/cloneUrl";
+import {
+  isAbsolutePath,
+  isExplicitRelativePath,
+  isHostPath,
+  newProjectFolderName,
+} from "@t3tools/shared/path";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
@@ -22,13 +29,13 @@ import {
   findProjectByPath,
   getBrowseParentPath,
   inferProjectTitleFromPath,
-  isExplicitRelativeProjectPath,
-  isUnsupportedWindowsProjectPath,
-  resolveProjectPathForDispatch,
 } from "../state/projects.ts";
 import type { EnvironmentProject } from "../state/models.ts";
 import { sourceControlClients } from "../sourceControlClients.ts";
 import type { SourceControlDefinition } from "../sourceControlClients.ts";
+import { mFallback, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
+import { sourceControlInstallHintText } from "../contractLabels.ts";
 
 export type AddProjectRemoteSource = SourceControlProviderKind | "url";
 
@@ -74,12 +81,20 @@ export type AddProjectCloneFlow =
 const ADD_PROJECT_REMOTE_PROVIDER_SOURCES: ReadonlyArray<SourceControlProviderKind> =
   sourceControlClients.definitions.map((definition) => definition.kind);
 
-export function addProjectRemoteSourceLabel(source: AddProjectRemoteSource): string {
-  return source === "url" ? "Git URL" : sourceControlClients.get(source).pickerLabel;
+export function addProjectRemoteSourceLabel(
+  source: AddProjectRemoteSource,
+  resolve: M = mFallback,
+): string {
+  return source === "url" ? resolve(msg("Git URL")) : sourceControlClients.get(source).pickerLabel;
 }
 
-export function addProjectRemoteSourcePathHint(source: AddProjectRemoteSource): string {
-  return source === "url" ? "URL" : sourceControlClients.get(source).repositoryPathHint;
+export function addProjectRemoteSourcePathHint(
+  source: AddProjectRemoteSource,
+  resolve: M = mFallback,
+): string {
+  return source === "url"
+    ? resolve(msg({ context: "placeholder for a git URL field" })`URL`)
+    : sourceControlClients.get(source).repositoryPathHint;
 }
 
 export function addProjectRemoteSourceProvider(
@@ -88,19 +103,13 @@ export function addProjectRemoteSourceProvider(
   return source === "url" ? null : source;
 }
 
-export function parseAddProjectRemoteSource(
-  value: string | null | undefined,
-): AddProjectRemoteSource {
-  return (value ? sourceControlClients.find(value)?.kind : undefined) ?? "url";
-}
-
 const REPOSITORY_SHORTHAND = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]+(?:\.git)?$/;
 
 /**
  * The clone URL of `owner/name` on the public host of the host a repository reads as before it
  * reports one. Null when that host has no public host.
  */
-export function defaultHostCloneUrl(repository: string): string | null {
+function defaultHostCloneUrl(repository: string): string | null {
   const definition = sourceControlClients.get(undefined);
   if (definition.publicHost === null) return null;
   const path = repository.endsWith(".git") ? repository : `${repository}.git`;
@@ -112,8 +121,6 @@ export function defaultHostCloneUrl(repository: string): string | null {
 /** Owner present, repository name missing: `owner/` or `owner//`. */
 const INCOMPLETE_GITHUB_OWNER_PATH = /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,38})\/+$/;
 
-const INCOMPLETE_GITHUB_OWNER_REPOSITORY_MESSAGE = "Enter the full owner/repository name.";
-
 /**
  * Message to show when a GitHub add-project field is only `owner/`.
  * Lookup would send that to GitHub and come back as a generic failure.
@@ -122,10 +129,11 @@ const INCOMPLETE_GITHUB_OWNER_REPOSITORY_MESSAGE = "Enter the full owner/reposit
 export function githubIncompleteOwnerRepositoryMessage(
   source: AddProjectRemoteSource,
   input: string,
+  resolve: M = mFallback,
 ): string | null {
   if (source !== "github") return null;
   if (!INCOMPLETE_GITHUB_OWNER_PATH.test(input.trim())) return null;
-  return INCOMPLETE_GITHUB_OWNER_REPOSITORY_MESSAGE;
+  return resolve(msg("Enter the full owner/repository name."));
 }
 
 export function normalizePastedCloneUrl(input: string): string {
@@ -174,13 +182,13 @@ export function sortAddProjectProviderSources(
 }
 
 const READY: AddProjectRemoteSourceReadinessEntry = { ready: true, hint: null };
-const UNAVAILABLE: AddProjectRemoteSourceReadinessEntry = {
-  ready: false,
-  hint: "Provider status unavailable. Open Source Control settings and rescan.",
-};
+const UNAVAILABLE_HINT = msg(
+  "Provider status unavailable. Open Source Control settings and rescan.",
+);
 
 export function buildAddProjectRemoteSourceReadiness(
   discovery: SourceControlDiscoveryResult | null,
+  resolve: M = mFallback,
 ): AddProjectRemoteSourceReadiness {
   const providerByKind = new Map(
     (discovery?.sourceControlProviders ?? []).map((provider) => [provider.kind, provider]),
@@ -188,14 +196,18 @@ export function buildAddProjectRemoteSourceReadiness(
   return (source) => {
     if (source === "url") return READY;
     const provider = providerByKind.get(source);
-    if (!provider) return UNAVAILABLE;
-    if (provider.status !== "available") return { ready: false, hint: provider.installHint };
+    if (!provider) return { ready: false, hint: resolve(UNAVAILABLE_HINT) };
+    if (provider.status !== "available") {
+      return { ready: false, hint: sourceControlInstallHintText(provider.installHint, resolve) };
+    }
     if (provider.auth.status === "unauthenticated") {
       return {
         ready: false,
         hint:
           Option.getOrNull(provider.auth.detail) ??
-          `${provider.label} is not authenticated. Open Source Control settings for setup guidance.`,
+          resolve(
+            msg`${{ provider: provider.label }} is not authenticated. Open Source Control settings for setup guidance.`,
+          ),
       };
     }
     return READY;
@@ -205,15 +217,30 @@ export function buildAddProjectRemoteSourceReadiness(
 export function getAddProjectInitialQuery(baseDirectory: string | null | undefined): string {
   const trimmed = baseDirectory?.trim() ?? "";
   if (trimmed.length === 0) return "~/";
-  // A bare relative setting such as `Desktop/dev` means a folder under home.
-  const isAnchored = trimmed === "~" || isHostPath(trimmed) || isExplicitRelativePath(trimmed);
+  // A bare relative setting such as `Desktop/dev` means a folder under home. The browser
+  // navigates `~/` but not `~\` home paths.
+  const isAnchored =
+    trimmed === "~" ||
+    isAbsolutePath(trimmed) ||
+    trimmed.startsWith("~/") ||
+    isExplicitRelativePath(trimmed);
   return ensureBrowseDirectoryPath(isAnchored ? trimmed : `~/${trimmed}`);
 }
 
 export function getCloneDirectoryName(repositoryOrRemoteUrl: string | null | undefined): string {
-  const withoutQuery = (repositoryOrRemoteUrl ?? "").split(/[?#]/)[0]?.trim() ?? "";
+  const trimmed = (repositoryOrRemoteUrl ?? "").trim();
+  // Local paths keep both delimiters. SSH remotes keep a literal # in the repository path.
+  const isLocalPath =
+    !trimmed.includes("://") && (isHostPath(trimmed) || isExplicitRelativePath(trimmed));
+  const withoutQuery = isLocalPath
+    ? trimmed
+    : isScpLikeCloneUrl(trimmed)
+      ? withoutScpQuery(trimmed)
+      : trimmed.split(cloneUrlProtocol(trimmed) === "ssh" ? "?" : /[?#]/, 1)[0]!;
   const schemeIndex = withoutQuery.indexOf("://");
-  const hasHost = schemeIndex >= 0 || /^[^/\\:]+@[^/\\:]+:/.test(withoutQuery);
+  const hasHost =
+    (schemeIndex >= 0 && !/^file:\/\/\//i.test(withoutQuery)) ||
+    /^[^/\\:]+@[^/\\:]+:/.test(withoutQuery);
   const pathPart = schemeIndex >= 0 ? withoutQuery.slice(schemeIndex + "://".length) : withoutQuery;
   const segments = pathPart.split(/[/\\:]+/).filter((segment) => segment.trim().length > 0);
   if (hasHost && segments.length < 2) {
@@ -224,7 +251,8 @@ export function getCloneDirectoryName(repositoryOrRemoteUrl: string | null | und
   if (hasHost && segments.length === 2 && /^\d+$/.test(lastSegment)) {
     return "";
   }
-  return lastSegment.endsWith(".git") ? lastSegment.slice(0, -".git".length) : lastSegment;
+  const name = lastSegment.endsWith(".git") ? lastSegment.slice(0, -".git".length) : lastSegment;
+  return name === "." || name === ".." ? "" : name;
 }
 
 /** The folder a clone gets below its base: `<repo>`, or `<host>/<owner>/<repo>` like ghq. */
@@ -339,25 +367,6 @@ export function getCloneDestinationForPickedFolder(input: {
   });
 }
 
-export function resolveAddProjectPath(input: {
-  readonly rawPath: string;
-  readonly currentProjectCwd?: string | null;
-  readonly platform: string;
-}): { readonly ok: true; readonly path: string } | { readonly ok: false; readonly error: string } {
-  const rawPath = input.rawPath.trim();
-  if (rawPath.length === 0) {
-    return { ok: false, error: "Enter a project path." };
-  }
-  if (isUnsupportedWindowsProjectPath(rawPath, input.platform)) {
-    return { ok: false, error: "Windows-style paths are only supported on Windows environments." };
-  }
-  if (isExplicitRelativeProjectPath(rawPath) && !input.currentProjectCwd) {
-    return { ok: false, error: "Relative paths require an active project in this environment." };
-  }
-  const path = resolveProjectPathForDispatch(rawPath, input.currentProjectCwd);
-  return path.length === 0 ? { ok: false, error: "Enter a project path." } : { ok: true, path };
-}
-
 export function findExistingAddProject(input: {
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly environmentId: EnvironmentId;
@@ -369,20 +378,4 @@ export function findExistingAddProject(input: {
       input.path,
     ) ?? null
   );
-}
-
-export function buildProjectCreateCommand(input: {
-  readonly commandId: CommandId;
-  readonly projectId: ProjectId;
-  readonly workspaceRoot: string;
-}): Extract<ProjectMutation, { type: "project.create" }> {
-  return {
-    type: "project.create",
-    commandId: input.commandId,
-    projectId: input.projectId,
-    title: inferProjectTitleFromPath(input.workspaceRoot),
-    workspaceRoot: input.workspaceRoot,
-    createWorkspaceRootIfMissing: true,
-    defaultModelSelection: null,
-  };
 }

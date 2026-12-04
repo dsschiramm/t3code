@@ -122,11 +122,7 @@ const presentation = (
     environmentId,
     entry: {
       ...(first ?? {
-        target: new BearerConnectionTarget({
-          environmentId,
-          label,
-          connectionId: `${id}-none`,
-        }),
+        target: new BearerConnectionTarget({ environmentId, label, connectionId: `${id}-none` }),
         profile: Option.none(),
       }),
       ...(rest.length === 0 ? {} : { alternateRoutes: rest }),
@@ -165,6 +161,7 @@ describe("linkableMachines", () => {
         environments: [here, vps, mini],
         threadEnvironmentId: here.environmentId,
         links: [{ environmentId: mini.environmentId, status: "unreachable" }],
+        connect: new Map(),
       }),
     ).toEqual([
       {
@@ -172,6 +169,7 @@ describe("linkableMachines", () => {
         label: "VPS",
         machine: "laptop",
         connected: true,
+        connectOnly: false,
         linked: false,
         urls: ["https://vps.ts.net", "https://vps.example.com"],
       },
@@ -180,43 +178,24 @@ describe("linkableMachines", () => {
         label: "Mini",
         machine: "server",
         connected: false,
+        connectOnly: false,
         linked: true,
         urls: [],
       },
     ]);
   });
-
-  it("no longer counts a machine as linked once its link expired", () => {
-    const here = presentation("environment-here", "Here", { saved: ["http://localhost:3773"] });
-    const vps = presentation("environment-vps", "VPS", { saved: ["https://vps.ts.net"] });
-    const mini = presentation("environment-mini", "Mini", { saved: ["http://mini.local:3773"] });
-    const listed = linkableMachines({
-      environments: [here, vps, mini],
-      threadEnvironmentId: here.environmentId,
-      links: [
-        { environmentId: vps.environmentId, status: "expired" },
-        { environmentId: mini.environmentId, status: "unreachable" },
-        { environmentId: EnvironmentId.make("environment-old"), status: "expired" },
-      ],
-    });
-    expect(listed.map((machine) => [machine.label, machine.linked])).toEqual([
-      ["VPS", false],
-      ["Mini", true],
-    ]);
-  });
 });
 
 describe("linkedEnvironmentNames", () => {
-  it("names the unexpired links as this client does, else as the link does", () => {
+  it("names the links as this client does, else as the link does", () => {
     const vps = EnvironmentId.make("environment-vps");
     const mini = EnvironmentId.make("environment-mini");
     const unsaved = EnvironmentId.make("environment-unsaved");
     expect(
       linkedEnvironmentNames({
         links: [
-          { environmentId: vps, label: "vps-01", status: "unreachable" },
-          { environmentId: mini, label: "mini", status: "expired" },
-          { environmentId: unsaved, label: "Office box", status: "reachable" },
+          { environmentId: vps, label: "vps-01" },
+          { environmentId: unsaved, label: "Office box" },
         ],
         environments: [
           { environmentId: vps, label: "Hetzner VPS" },
@@ -260,6 +239,7 @@ describe("rankMachinesByHint", () => {
           ...machine,
           machine: "server",
           connected: true,
+          connectOnly: false,
           linked: false,
           urls: [],
         }) as const,
@@ -288,6 +268,7 @@ describe("linkRequestTarget", () => {
     label: "Box",
     machine: "server",
     connected: true,
+    connectOnly: false,
     linked: false,
     urls: ["http://10.0.0.2:3773", "https://box.t3connect.example/"],
   } as const;

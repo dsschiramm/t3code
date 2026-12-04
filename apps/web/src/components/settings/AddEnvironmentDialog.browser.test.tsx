@@ -34,6 +34,7 @@ vi.mock(import("~/state/query"), async (original) => ({
 }));
 vi.mock(import("~/state/environments"), async (original) => ({
   ...(await original()),
+  useRelayEnvironmentDiscovery: (() => ({ environments: new Map() })) as never,
 }));
 vi.mock(import("~/state/server"), async (original) => ({
   ...(await original()),
@@ -152,5 +153,32 @@ describe("AddEnvironmentDialog", () => {
       .element(page.getByRole("dialog").getByRole("button", { name: "Add environment" }))
       .toBeEnabled();
     await expect.element(page.getByText(/dismissed SSH attempt/)).not.toBeInTheDocument();
+  });
+
+  it("keeps a reopened dialog open when a dismissed SSH attempt succeeds", async () => {
+    using _bridge = setup();
+    await using _screen = await render(<Owner />);
+
+    let finishConnection!: (result: AtomCommandResult<void, Error>) => void;
+    mocks.connectSshEnvironment.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishConnection = resolve;
+        }),
+    );
+    await openDialogOnSsh();
+    await userEvent.fill(page.getByPlaceholder("Search hosts or type devbox"), "devbox");
+    await userEvent.click(
+      page.getByRole("dialog").getByRole("button", { name: "Add environment" }),
+    );
+    await userEvent.keyboard("{Escape}");
+    await expectDefaultModeAfterReopen();
+
+    finishConnection(AsyncResult.success(undefined));
+    await expect
+      .element(page.getByRole("dialog").getByRole("button", { name: "Add environment" }))
+      .toBeEnabled();
+    await expect.element(page.getByRole("dialog")).toBeInTheDocument();
+    await expect.element(page.getByText("Environment connected")).not.toBeInTheDocument();
   });
 });

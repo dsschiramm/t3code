@@ -4,6 +4,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as Console from "effect/Console";
@@ -27,28 +28,17 @@ const REPLAY = { instanceId: "devReplay", model: "showcase" };
 // first enabled real provider, else its default, Codex. So every provider it could fall back to
 // is off and Codex is a command that only fails: no run reaches a paid model.
 // Mirror of TEXT_GENERATION_FALLBACK_DRIVERS in shared/serverSettings.
-const REAL_PROVIDERS = [
-  "codex",
-  "claudeAgent",
-  "cursor",
-  "grok",
-  "muse",
-  "pi",
-  "opencode",
-  "antigravity",
-];
+const REAL_PROVIDERS = ["codex", "claudeAgent", "cursor", "muse", "pi", "opencode", "antigravity"];
 
-// The server labels its environment with the host's name, probed through these commands.
-// Captures must not depend on, or show, the machine that made them.
-const HOST_LABEL_SHIM = `#!/bin/sh
-case "$*" in
-  "--pretty" | "--get ComputerName") echo "Scenario" ;;
-  *) for real in /usr/bin /usr/sbin /bin; do
-       [ -x "$real/$(basename "$0")" ] && exec "$real/$(basename "$0")" "$@"
-     done
-     exit 127 ;;
-esac
-`;
+/** Captures must not depend on, or show, the machine that made them. */
+/** Where a scenario serves a fake Linear API; nothing listens there unless one does. */
+export const SCENARIO_LINEAR_PORT = 13_997;
+
+export const SCENARIO_MACHINE_ENV = {
+  T3CODE_ENVIRONMENT_LABEL: "Scenario",
+  T3CODE_ENVIRONMENT_MACHINE_KIND: "laptop",
+  T3CODE_LINEAR_API_URL: `http://127.0.0.1:${SCENARIO_LINEAR_PORT}/graphql`,
+};
 
 const encodeSettings = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -58,21 +48,23 @@ export const prepareHome = Effect.fn("startApp.prepareHome")(function* (home: st
   yield* fs.remove(home, { recursive: true, force: true });
   yield* fs.makeDirectory(path.join(home, "userdata"), { recursive: true });
   yield* fs.makeDirectory(path.join(home, "bin"));
-  for (const command of ["hostnamectl", "scutil"]) {
-    const shim = path.join(home, "bin", command);
-    yield* fs.writeFileString(shim, HOST_LABEL_SHIM);
-    yield* fs.chmod(shim, 0o755);
-  }
   // Editor discovery is cached, so the recording shim must exist before the server starts.
-  const editor = path.join(home, "bin", "cursor");
-  yield* fs.writeFileString(
-    editor,
-    `#!/bin/sh\nprintf '%s\\n' "$@" > "$(dirname "$0")/../editor-args.txt"\n`,
-  );
-  yield* fs.chmod(editor, 0o755);
-  const noModel = path.join(home, "bin/no-model");
-  yield* fs.writeFileString(noModel, "#!/bin/sh\necho 'scenarios run no model' >&2\nexit 1\n");
-  yield* fs.chmod(noModel, 0o755);
+  writeFakeCli({
+    directory: path.join(home, "bin"),
+    name: "cursor",
+    source: [
+      'import { renameSync, writeFileSync } from "node:fs";',
+      "const lines = process.argv.slice(2).map((arg) => `${arg}\\n`);",
+      'const temp = new URL("../editor-args.txt.tmp", import.meta.url);',
+      'writeFileSync(temp, lines.join(""));',
+      'renameSync(temp, new URL("../editor-args.txt", import.meta.url));',
+    ].join("\n"),
+  });
+  const noModel = writeFakeCli({
+    directory: path.join(home, "bin"),
+    name: "no-model",
+    source: 'process.stderr.write("scenarios run no model\\n");\nprocess.exit(1);',
+  });
   yield* fs.writeFileString(
     path.join(home, "userdata/settings.json"),
     yield* encodeSettings({
@@ -122,7 +114,6 @@ export const start = Effect.fn("startApp.start")(function* (input: {
 });
 
 const startApp = Effect.fn("startApp")(function* (input: {
-  readonly surface: "web" | "mobile";
   readonly home: string;
   readonly ports: ReadonlyArray<string>;
 }) {
@@ -135,8 +126,11 @@ const startApp = Effect.fn("startApp")(function* (input: {
   yield* prepareHome(input.home);
   const env = {
     ...hostEnvironment,
-    PATH: `${path.join(input.home, "bin")}:${hostEnvironment.PATH ?? ""}`,
+    PATH: [path.join(input.home, "bin"), hostEnvironment.PATH ?? ""].join(
+      (yield* HostProcess.Platform) === "win32" ? ";" : ":",
+    ),
     T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "0",
+    ...SCENARIO_MACHINE_ENV,
   };
   const devRunner = (mode: string, args: ReadonlyArray<string>) => [
     "scripts/dev-runner.ts",
@@ -147,110 +141,64 @@ const startApp = Effect.fn("startApp")(function* (input: {
     ...args,
   ];
 
-  if (input.surface === "web") {
-    // e2e opens the app at this host, so the web server is told to bind exactly it. Left to its
-    // default, `localhost`, it binds ::1 alone on machines that resolve the name to IPv6 first.
-    const [host = "", webPort = ""] = input.ports;
-    const origin = `http://${host}:${webPort}`;
-    const serverPort = String(yield* net.reserveLoopbackPort());
-    const token = yield* (yield* SecureRandom.SecureRandom).uuidV4();
-    const ports = ["--port", serverPort, "--dev-url", origin];
-    const webEnv = { ...env, T3CODE_PORT_OFFSET: String(Number(webPort) - BASE_WEB_PORT) };
-    const server = yield* start({
-      cwd: checkout,
-      command: node,
-      args: devRunner("dev:server", ports),
-      env: {
-        ...webEnv,
-        T3CODE_DEV_ALLOWED_ORIGINS: origin,
-        // Makes the startup pairing link reusable, so every test can sign in with it.
-        T3CODE_DEV_AUTH_TOKEN: `${token}${token}`.replaceAll("-", ""),
-      },
-      onLine: (line) => {
-        const url = /pairingUrl:\s*(\S+)/.exec(line)?.[1];
-        if (url === undefined) return Console.log(line);
-        // The link is a credential: it goes to a file the tests read, never to the log.
-        const { pathname, search, hash } = new URL(url);
-        return fs
-          .writeFileString(path.join(input.home, "pairing-path"), `${pathname}${search}${hash}`)
-          .pipe(Effect.ignore);
-      },
-    });
-    const web = yield* start({
-      cwd: checkout,
-      command: node,
-      args: devRunner("dev:web", [...ports, "--", "--host", host]),
-      env: webEnv,
-      onLine: Console.log,
-    });
-    // A web server that came up on another loopback address would leave e2e waiting out its
-    // whole startup timeout; say so at once instead.
-    const boundElsewhere = Effect.gen(function* () {
-      const elsewhere = host === "::1" ? "127.0.0.1" : "::1";
-      if (yield* net.hasListenerOnHost(Number(webPort), host)) return yield* Effect.never;
-      if (!(yield* net.hasListenerOnHost(Number(webPort), elsewhere))) {
-        return yield* new ScenarioError({ message: "The web server is not listening yet." });
-      }
-      yield* Console.error(
-        `The web server listens on ${elsewhere}:${webPort}, not on ${host}: it ignored --host.`,
-      );
-      return 1;
-    }).pipe(
-      Effect.retry({
-        schedule: Schedule.spaced("1 second"),
-        while: (error) => error._tag === "ScenarioError",
-      }),
-    );
-    return yield* Effect.raceAll([server.exitCode, web.exitCode, boundElsewhere]);
-  }
-
-  // The device is another machine: the server listens on every interface, and Metro serves the
-  // dev client its JavaScript. Tests mint their own pairing links, so the startup one is dropped.
-  const [serverPort = "", metroPort = "", host = ""] = input.ports;
+  // e2e opens the app at this host, so the web server is told to bind exactly it. Left to its
+  // default, `localhost`, it binds ::1 alone on machines that resolve the name to IPv6 first.
+  const [host = "", webPort = ""] = input.ports;
+  const origin = `http://${host}:${webPort}`;
+  const serverPort = String(yield* net.reserveLoopbackPort());
+  const token = yield* (yield* SecureRandom.SecureRandom).uuidV4();
+  const credential = `${token}${token}`.replaceAll("-", "");
+  // The fixture can retry this credential even if a session response was lost.
+  yield* fs.writeFileString(path.join(input.home, "browser-dev-token"), credential, {
+    mode: 0o600,
+  });
+  const ports = ["--port", serverPort, "--dev-url", origin];
+  const webEnv = { ...env, T3CODE_PORT_OFFSET: String(Number(webPort) - BASE_WEB_PORT) };
   const server = yield* start({
     cwd: checkout,
     command: node,
-    args: devRunner("dev:server", ["--host", "0.0.0.0", "--port", serverPort]),
-    env,
+    args: devRunner("dev:server", ports),
+    env: {
+      ...webEnv,
+      T3CODE_DEV_ALLOWED_ORIGINS: origin,
+      T3CODE_DEV_AUTH_TOKEN: credential,
+    },
     onLine: (line) => (line.includes("pairingUrl:") ? Effect.void : Console.log(line)),
   });
-  yield* net.hasListenerOnHost(Number(serverPort), "127.0.0.1").pipe(
-    Effect.filterOrFail(
-      (listening) => listening,
-      () => new ScenarioError({ message: "The server is not listening yet." }),
-    ),
-    Effect.retry({ schedule: Schedule.spaced("500 millis"), times: 600 }),
-  );
-  const metro = yield* start({
-    cwd: path.join(checkout, "apps/mobile"),
-    command: "npx",
-    args: ["expo", "start", "--dev-client", "--scheme", "t3code-dev", "--lan", "--port", metroPort],
-    env: {
-      ...env,
-      APP_VARIANT: "development",
-      CI: "1",
-      // Lazily fetched chunks sometimes arrive broken on pool devices.
-      EXPO_NO_METRO_LAZY: "1",
-      REACT_NATIVE_PACKAGER_HOSTNAME: host,
-    },
+  const web = yield* start({
+    cwd: checkout,
+    command: node,
+    args: devRunner("dev:web", [...ports, "--", "--host", host]),
+    env: webEnv,
     onLine: Console.log,
   });
-  return yield* Effect.raceFirst(server.exitCode, metro.exitCode);
+  // A web server that came up on another loopback address would leave e2e waiting out its
+  // whole startup timeout; say so at once instead.
+  const boundElsewhere = Effect.gen(function* () {
+    const elsewhere = host === "::1" ? "127.0.0.1" : "::1";
+    if (yield* net.hasListenerOnHost(Number(webPort), host)) return yield* Effect.never;
+    if (!(yield* net.hasListenerOnHost(Number(webPort), elsewhere))) {
+      return yield* new ScenarioError({ message: "The web server is not listening yet." });
+    }
+    yield* Console.error(
+      `The web server listens on ${elsewhere}:${webPort}, not on ${host}: it ignored --host.`,
+    );
+    return 1;
+  }).pipe(
+    Effect.retry({
+      schedule: Schedule.spaced("1 second"),
+      while: (error) => error._tag === "ScenarioError",
+    }),
+  );
+  return yield* Effect.raceAll([server.exitCode, web.exitCode, boundElsewhere]);
 });
 
 const command = Command.make(
   "start-app",
   {
-    surface: Argument.Literals("surface", ["web", "mobile"]).pipe(
-      Argument.withDescription(
-        "web: server and Vite. mobile: server on every interface and Metro.",
-      ),
-    ),
     home: Argument.String("t3-home").pipe(Argument.withDescription("T3 home to recreate.")),
     ports: Argument.String("port").pipe(
-      Argument.withDescription(
-        "web: <host> <web-port>. mobile: <server-port> <metro-port> <host>.",
-      ),
+      Argument.withDescription("<host> <web-port>."),
       Argument.variadic(),
     ),
   },

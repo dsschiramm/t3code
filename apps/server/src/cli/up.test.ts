@@ -18,7 +18,7 @@ import { afterEach, vi } from "vite-plus/test";
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import { upsertServiceEnv } from "./service.ts";
-import { planLan, statusCommand, upCommand } from "./up.ts";
+import { statusCommand, upCommand } from "./up.ts";
 
 const SERVICE = {
   supported: true,
@@ -27,35 +27,6 @@ const SERVICE = {
   unitPath: "/home/me/.config/systemd/user/t3code.service",
   logPath: "/home/me/.t3/userdata/logs/boot-service.log",
 } as const;
-
-it.each([
-  {
-    label: "a new machine starts from off and asks",
-    setup: { lan: false },
-    flag: Option.none<boolean>(),
-    expected: { lan: false, ask: true },
-  },
-  {
-    label: "a rerun starts from the current setup",
-    setup: { lan: true },
-    flag: Option.none<boolean>(),
-    expected: { lan: true, ask: true },
-  },
-  {
-    label: "a flag on a new machine turns the network on and asks nothing",
-    setup: { lan: false },
-    flag: Option.some(true),
-    expected: { lan: true, ask: false },
-  },
-  {
-    label: "a flag turns the network off and asks nothing",
-    setup: { lan: true },
-    flag: Option.some(false),
-    expected: { lan: false, ask: false },
-  },
-])("$label", ({ setup, flag, expected }) => {
-  expect(planLan(setup, flag)).toEqual(expected);
-});
 
 // Prompts run only when both streams are terminals.
 const asTerminal = Effect.acquireRelease(

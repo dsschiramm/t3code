@@ -84,7 +84,7 @@ export class IncompatibleServerProtocolError extends Schema.TaggedError<Incompat
 }
 
 /** The URL a browser or phone should pair through. */
-export const resolveDirectPairingBaseUrl = (
+const resolveDirectPairingBaseUrl = (
   state: PersistedServerRuntimeState,
   platform: NodeJS.Platform,
 ): string =>

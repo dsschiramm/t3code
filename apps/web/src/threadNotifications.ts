@@ -1,16 +1,17 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { ClientSettings } from "@t3tools/contracts/settings";
+import { msg, type Msg } from "gt-react";
 
 import completionUrl from "./assets/notification-completion.mp3";
 import inputUrl from "./assets/notification-input.mp3";
 
 type NotificationMode = ClientSettings["notificationMode"];
 export const NOTIFICATION_MODE_LABELS = {
-  off: "Off",
-  notifications: "Notifications only",
-  sound: "Sound only",
-  "notifications-and-sound": "Notifications with sound",
-} satisfies Record<NotificationMode, string>;
+  off: msg({ context: "notification setting, no notifications or sound" })`Off`,
+  notifications: msg("Notifications only"),
+  sound: msg("Sound only"),
+  "notifications-and-sound": msg("Notifications with sound"),
+} satisfies Record<NotificationMode, string | Msg>;
 
 export function hasNotificationSound(mode: NotificationMode) {
   return mode === "sound" || mode === "notifications-and-sound";
@@ -81,7 +82,6 @@ export function setNotificationBadge(count: number) {
 }
 
 let audioContext: AudioContext | undefined;
-let activeSources = 0;
 const buffers = new Map<string, Promise<AudioBuffer>>();
 /** When each sound's current playback ends, on the audio context's clock. */
 const playingUntil = new Map<string, number>();
@@ -101,47 +101,33 @@ function loadNotificationBuffer(context: AudioContext, url: string): Promise<Aud
   return buffer;
 }
 
-/**
- * Called from a gesture so browsers allow later background playback. The
- * context is suspended right after unlocking: a running context keeps an
- * output stream open and degrades other apps' audio on some systems.
- */
+/** Called from a gesture so browsers allow later background playback. */
 export function unlockNotificationAudio() {
-  if (audioContext) return;
-  const context = new AudioContext();
-  audioContext = context;
+  const firstUnlock = audioContext === undefined;
+  audioContext ??= new AudioContext();
+  void audioContext.resume().catch(() => undefined);
+  if (!firstUnlock) return;
   // Fetch and decode during interaction so the first alert is ready when the thread finishes.
   for (const url of [completionUrl, inputUrl]) {
-    void loadNotificationBuffer(context, url).catch(() => undefined);
+    void loadNotificationBuffer(audioContext, url).catch(() => undefined);
   }
-  void context
-    .resume()
-    .then(() => context.suspend())
-    .catch(() => undefined);
 }
 
 export async function playNotificationSound(
   kind: "completion" | "input",
   shouldPlay: () => boolean,
 ) {
-  if (!audioContext || audioContext.state === "closed") return;
+  if (!audioContext || audioContext.state !== "running") return;
   const context = audioContext;
   const url = kind === "completion" ? completionUrl : inputUrl;
   try {
     const decoded = await loadNotificationBuffer(context, url);
-    if (!shouldPlay()) return;
-    await context.resume();
-    if (context.state !== "running") return;
+    if (!shouldPlay() || context.state !== "running") return;
     // Coalesce same-sound bursts after decode to avoid clipping; input and completion alerts keep separate slots.
     if (context.currentTime < (playingUntil.get(url) ?? 0)) return;
     const source = context.createBufferSource();
     source.buffer = decoded;
     source.connect(context.destination);
-    activeSources += 1;
-    source.onended = () => {
-      activeSources -= 1;
-      if (activeSources === 0) void context.suspend().catch(() => undefined);
-    };
     source.start();
     playingUntil.set(url, context.currentTime + decoded.duration);
   } catch {
