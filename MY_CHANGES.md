@@ -10,6 +10,7 @@ A record of changes that I want to preserve across every merge. **I do not want*
 | dfde2babc | 2026-09-13 | feat(remote)!: remove Tailscale support                         |
 | 9efa889fc | 2026-09-14 | feat(github): remove github workflows                           |
 | cd0d161d9 | 2026-09-20 | refactor(connect)!: remove T3 Connect from server and contracts |
+| 837b7e0c1 | 2026-12-04 | refactor(auth)!: remove DPoP and fix merge errors               |
 
 ## Merge rules
 
