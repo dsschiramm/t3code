@@ -1,7 +1,6 @@
 packages:
   - apps/*
   - evals
-  - infra/task-cache
   - oxlint-plugin-t3code
   - packages/*
   - scripts

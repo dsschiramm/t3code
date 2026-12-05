@@ -1,6 +1,6 @@
 # My version of t3code (fork)
 
-A record of changes that I want to preserve across every merge. **I do not want** telemetry, Tailscale support, GitHub workflows, mobile features, T3 Connect, Clerk, DPoP, or agent feedback.
+A record of changes that I want to preserve across every merge. **I do not want** telemetry, Tailscale support, GitHub workflows, mobile features, T3 Connect, Clerk, DPoP, agent feedback, the GitHub star prompt, OTLP export, or the shared task cache (`infra/task-cache`).
 
 ## Commits
 
@@ -23,6 +23,7 @@ A record of changes that I want to preserve across every merge. **I do not want*
 - DPoP leftovers to preserve: `jkt: Schema.optionalKey(Schema.Never)` in `SessionStore.ts` and `proof_key_thumbprint IS NULL` in `AuthPairingLinks.ts` (key-bound tokens and codes must stay rejected), the `dpop-access-token` literal, database columns and migrations (existing data), and `dpop` redaction in logs.
 - Without Tailscale, `DirectEndpoints` has only `resolve`. Replace calls to `resolveAvailable` from `main`.
 - Client connection params carry no owner or telemetry values (`readClientOwnerParams` is removed).
+- OTLP: keep removed every exporter, the endpoint settings and environment variables, and `ProcessGroupMetrics`. Keep the local trace files and the browser route `/api/observability/v1/traces`, which only records into them.
 
 ## How to merge the main branch
 
